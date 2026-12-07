@@ -1395,6 +1395,18 @@
                       </div>
                     </div>
                   </div>
+                  <div
+                    v-else-if="
+                      account.platform === 'openai-responses' && account.activeTaskCount != null
+                    "
+                    class="space-y-1 text-xs"
+                  >
+                    <div class="text-gray-600 dark:text-gray-300">账号并发</div>
+                    <div :class="getConcurrencyLabelClass(account)">
+                      {{ Number(account.activeTaskCount || 0) }} /
+                      {{ Number(account.maxConcurrentTasks || 0) || '无限制' }}
+                    </div>
+                  </div>
                   <div v-else class="text-sm text-gray-400">
                     <span class="text-xs">N/A</span>
                   </div>

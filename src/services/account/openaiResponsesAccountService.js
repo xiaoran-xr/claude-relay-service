@@ -5,6 +5,10 @@ const logger = require('../../utils/logger')
 const config = require('../../../config/config')
 const LRUCache = require('../../utils/lruCache')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
+const {
+  isOfficialOpenAIBaseApi,
+  parseMaxConcurrentTasks
+} = require('../../utils/officialOpenAIConcurrency')
 
 class OpenAIResponsesAccountService {
   constructor() {
@@ -49,6 +53,7 @@ class OpenAIResponsesAccountService {
       accountType = 'shared', // 'dedicated' or 'shared'
       schedulable = true, // 是否可被调度
       dailyQuota = 0, // 每日额度限制（美元），0表示不限制
+      maxConcurrentTasks = 0,
       quotaResetTime = '00:00', // 额度重置时间（HH:mm格式）
       rateLimitDuration = 60, // 限流时间（分钟）
       disableAutoProtection = false, // 是否关闭自动防护（429/401/400/529 不自动禁用）
@@ -70,6 +75,11 @@ class OpenAIResponsesAccountService {
 
     // 规范化 baseApi（确保不以 / 结尾）
     const normalizedBaseApi = baseApi.endsWith('/') ? baseApi.slice(0, -1) : baseApi
+
+    const concurrencyLimit = parseMaxConcurrentTasks(maxConcurrentTasks)
+    if (concurrencyLimit > 0 && !isOfficialOpenAIBaseApi(normalizedBaseApi)) {
+      throw new Error('Account concurrency control requires the official OpenAI API URL')
+    }
 
     const accountId = uuidv4()
 
@@ -101,6 +111,7 @@ class OpenAIResponsesAccountService {
       rateLimitDuration: rateLimitDuration.toString(),
       // 额度管理
       dailyQuota: dailyQuota.toString(),
+      maxConcurrentTasks: concurrencyLimit.toString(),
       dailyUsage: '0',
       lastResetDate: redis.getDateStringInTimezone(),
       quotaResetTime,
@@ -167,6 +178,17 @@ class OpenAIResponsesAccountService {
       updates.baseApi = updates.baseApi.endsWith('/')
         ? updates.baseApi.slice(0, -1)
         : updates.baseApi
+    }
+
+    const baseApi = updates.baseApi || account.baseApi
+    if (updates.maxConcurrentTasks !== undefined) {
+      const limit = parseMaxConcurrentTasks(updates.maxConcurrentTasks)
+      if (limit > 0 && !isOfficialOpenAIBaseApi(baseApi)) {
+        throw new Error('Account concurrency control requires the official OpenAI API URL')
+      }
+      updates.maxConcurrentTasks = limit.toString()
+    } else if (updates.baseApi !== undefined && !isOfficialOpenAIBaseApi(baseApi)) {
+      updates.maxConcurrentTasks = '0'
     }
 
     // ✅ 直接保存 subscriptionExpiresAt（如果提供）
@@ -281,6 +303,7 @@ class OpenAIResponsesAccountService {
       accountData.isActive = accountData.isActive === 'true'
       accountData.expiresAt = accountData.subscriptionExpiresAt || null
       accountData.platform = accountData.platform || 'openai-responses'
+      accountData.maxConcurrentTasks = accountData.maxConcurrentTasks || '0'
 
       accounts.push(accountData)
     })

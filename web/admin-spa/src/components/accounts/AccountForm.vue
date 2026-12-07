@@ -1795,6 +1795,23 @@
                 </p>
               </div>
 
+              <div v-if="isOfficialOpenAIAccount">
+                <label class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  最大并发请求数
+                </label>
+                <input
+                  v-model.number="form.maxConcurrentTasks"
+                  class="form-input w-full border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
+                  min="0"
+                  placeholder="0 表示不限制"
+                  step="1"
+                  type="number"
+                />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  该官方 API 账号的所有 API Key 共用此上限，0 表示不限制。
+                </p>
+              </div>
+
               <!-- 限流时长字段 - 隐藏不显示，使用默认值60 -->
               <input v-model.number="form.rateLimitDuration" type="hidden" value="60" />
             </div>
@@ -3718,20 +3735,21 @@
               </div>
             </div>
 
-            <!-- 并发控制字段 -->
-            <div>
+            <!-- 官方 OpenAI API 账号并发控制 -->
+            <div v-if="isOfficialOpenAIAccount">
               <label class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                最大并发任务数
+                最大并发请求数
               </label>
               <input
                 v-model.number="form.maxConcurrentTasks"
                 class="form-input w-full border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
                 min="0"
                 placeholder="0 表示不限制"
+                step="1"
                 type="number"
               />
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                限制该账户的并发请求数量，0 表示不限制
+                该官方 API 账号的所有 API Key 共用此上限，0 表示不限制。
               </p>
             </div>
           </div>
@@ -4774,6 +4792,33 @@ const apiKeyModeOptions = [
   }
 ]
 
+const isOfficialOpenAIAccount = computed(() => {
+  if (form.value.platform !== 'openai-responses') {
+    return false
+  }
+  try {
+    const url = new URL(form.value.baseApi)
+    return (
+      url.origin === 'https://api.openai.com' &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      ['/', '/v1', '/v1/'].includes(url.pathname)
+    )
+  } catch {
+    return false
+  }
+})
+
+const isValidOpenAIConcurrency = () => {
+  if (!isOfficialOpenAIAccount.value) {
+    return true
+  }
+  const limit = Number(form.value.maxConcurrentTasks)
+  return Number.isSafeInteger(limit) && limit >= 0
+}
+
 const apiKeyModeSliderStyle = computed(() => {
   const index = Math.max(
     apiKeyModeOptions.findIndex((option) => option.value === form.value.apiKeyUpdateMode),
@@ -5531,6 +5576,10 @@ const createAccount = async () => {
 
   // OpenAI-Responses 验证
   if (form.value.platform === 'openai-responses') {
+    if (!isValidOpenAIConcurrency()) {
+      showToast('最大并发请求数必须为非负整数', 'error')
+      return
+    }
     if (!form.value.baseApi || form.value.baseApi.trim() === '') {
       errors.value.baseApi = '请填写 API 基础地址'
       hasError = true
@@ -5826,6 +5875,9 @@ const createAccount = async () => {
       data.providerEndpoint = form.value.providerEndpoint || 'responses'
       data.priority = form.value.priority || 50
       data.rateLimitDuration = 60 // 默认值60，不从用户输入获取
+      data.maxConcurrentTasks = isOfficialOpenAIAccount.value
+        ? Number(form.value.maxConcurrentTasks)
+        : 0
       data.dailyQuota = form.value.dailyQuota || 0
       data.quotaResetTime = form.value.quotaResetTime || '00:00'
     } else if (form.value.platform === 'gemini-antigravity') {
@@ -5946,6 +5998,11 @@ const updateAccount = async () => {
   // 验证账户名称
   if (!form.value.name || form.value.name.trim() === '') {
     errors.value.name = '请填写账户名称'
+    return
+  }
+
+  if (!isValidOpenAIConcurrency()) {
+    showToast('最大并发请求数必须为非负整数', 'error')
     return
   }
 
@@ -6187,6 +6244,9 @@ const updateAccount = async () => {
       data.providerEndpoint = form.value.providerEndpoint || 'responses'
       data.priority = form.value.priority || 50
       // 编辑时不上传 rateLimitDuration，保持原值
+      data.maxConcurrentTasks = isOfficialOpenAIAccount.value
+        ? Number(form.value.maxConcurrentTasks)
+        : 0
       data.dailyQuota = form.value.dailyQuota || 0
       data.quotaResetTime = form.value.quotaResetTime || '00:00'
     }

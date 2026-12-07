@@ -9,6 +9,7 @@ const config = require('../../../config/config')
 const crypto = require('crypto')
 const LRUCache = require('../../utils/lruCache')
 const upstreamErrorHelper = require('../../utils/upstreamErrorHelper')
+const { acquireOfficialAccountSlot } = require('../../utils/officialOpenAIConcurrency')
 const {
   createRequestDetailMeta,
   extractOpenAICacheReadTokens
@@ -94,6 +95,21 @@ class OpenAIResponsesRelayService {
       // 监听客户端断开事件
       req.once('close', handleClientDisconnect)
       res.once('close', handleClientDisconnect)
+
+      if (!(await acquireOfficialAccountSlot(fullAccount, res, abortController))) {
+        req.removeListener('close', handleClientDisconnect)
+        res.removeListener('close', handleClientDisconnect)
+        if (res.destroyed || res.writableEnded) {
+          return
+        }
+        return res.status(429).json({
+          error: {
+            message: 'Account concurrency limit reached',
+            type: 'rate_limit_error',
+            code: 'account_concurrency_limit'
+          }
+        })
+      }
 
       // 构建目标 URL（根据 providerEndpoint 配置决定端点路径）
       const providerEndpoint = fullAccount.providerEndpoint || 'responses'
