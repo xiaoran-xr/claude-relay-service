@@ -37,6 +37,11 @@ async function acquireAccountSlot(key, maxConcurrentTasks, res, controller) {
     return false
   }
 
+  trackAccountSlot(key, requestId, res, controller)
+  return true
+}
+
+function trackAccountSlot(key, requestId, res, controller) {
   let released = false
   const release = () => {
     if (released) {
@@ -62,7 +67,12 @@ async function acquireAccountSlot(key, maxConcurrentTasks, res, controller) {
   renewTimer.unref()
   res.once('finish', release)
   res.once('close', release)
-  return true
 }
 
-module.exports = { acquireAccountSlot, getOAuthConcurrencyKey, parseMaxConcurrentTasks }
+module.exports = {
+  acquireAccountSlot,
+  getOAuthConcurrencyKey,
+  parseMaxConcurrentTasks,
+  LEASE_SECONDS,
+  trackAccountSlot
+}

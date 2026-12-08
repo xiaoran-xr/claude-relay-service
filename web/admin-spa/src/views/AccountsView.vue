@@ -878,6 +878,22 @@
                     >
                       绑定: {{ account.boundApiKeysCount || 0 }} 个API Key
                     </span>
+                    <div
+                      v-if="account.platform === 'openai' && account.activeTaskCount != null"
+                      class="text-xs"
+                    >
+                      账号并发
+                      <span :class="getConcurrencyLabelClass(account)">
+                        {{ account.activeTaskCount }} /
+                        {{ Number(account.maxConcurrentTasks) || '无限制' }}
+                      </span>
+                      <span
+                        v-if="account.queuedTaskCount > 0"
+                        class="ml-1 text-gray-500 dark:text-gray-400"
+                      >
+                        排队 {{ account.queuedTaskCount }}
+                      </span>
+                    </div>
                   </div>
                 </td>
                 <td class="whitespace-nowrap px-3 py-4 text-sm">
@@ -1233,13 +1249,6 @@
                     </div>
                   </div>
                   <div v-else-if="account.platform === 'openai'" class="space-y-2">
-                    <div v-if="account.activeTaskCount != null" class="text-xs">
-                      账号并发
-                      <span :class="getConcurrencyLabelClass(account)">
-                        {{ account.activeTaskCount }} /
-                        {{ Number(account.maxConcurrentTasks) || '无限制' }}
-                      </span>
-                    </div>
                     <div v-if="hasAnyCodexWindow(account.codexUsage)" class="space-y-2">
                       <div
                         v-if="hasCodexWindow(account.codexUsage.primary)"
@@ -1994,6 +2003,12 @@
                 <span :class="getConcurrencyLabelClass(account)">
                   {{ account.activeTaskCount }} /
                   {{ Number(account.maxConcurrentTasks) || '无限制' }}
+                </span>
+                <span
+                  v-if="account.queuedTaskCount > 0"
+                  class="ml-1 text-gray-500 dark:text-gray-400"
+                >
+                  排队 {{ account.queuedTaskCount }}
                 </span>
               </div>
               <div v-if="hasAnyCodexWindow(account.codexUsage)" class="space-y-2">

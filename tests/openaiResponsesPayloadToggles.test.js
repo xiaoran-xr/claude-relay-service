@@ -32,6 +32,7 @@ jest.mock('axios', () => ({
 
 jest.mock('../src/services/scheduler/unifiedOpenAIScheduler', () => ({
   selectAccountForApiKey: jest.fn(),
+  isAccountAvailable: jest.fn().mockResolvedValue(true),
   markAccountRateLimited: jest.fn(),
   isAccountRateLimited: jest.fn().mockResolvedValue(false),
   removeAccountRateLimit: jest.fn(),
@@ -60,9 +61,15 @@ jest.mock('../src/services/apiKeyService', () => ({
 }))
 
 jest.mock('../src/models/redis', () => ({
-  getUsageStats: jest.fn(),
-  incrConcurrency: jest.fn().mockResolvedValue(1),
-  decrConcurrency: jest.fn().mockResolvedValue(0)
+  getUsageStats: jest.fn()
+}))
+
+jest.mock('../src/utils/openaiOAuthQueue', () => ({
+  waitForOAuthAccountSlot: jest.fn(async () => ({
+    status: 'acquired',
+    signal: new AbortController().signal,
+    waited: false
+  }))
 }))
 
 jest.mock('../src/utils/logger', () => ({
@@ -106,7 +113,7 @@ const openaiAccountService = require('../src/services/account/openaiAccountServi
 const openaiResponsesAccountService = require('../src/services/account/openaiResponsesAccountService')
 const openaiResponsesRelayService = require('../src/services/relay/openaiResponsesRelayService')
 const openaiRoutes = require('../src/routes/openaiRoutes')
-const redis = require('../src/models/redis')
+const { waitForOAuthAccountSlot } = require('../src/utils/openaiOAuthQueue')
 const handleImages = mockRouter.post.mock.calls.find(([path]) => path === '/images/generations')[2]
 
 function createHash(value) {
@@ -188,30 +195,39 @@ describe('OpenAI OAuth account concurrency at the relay', () => {
     ['/v1/responses', { model: 'gpt-5', stream: false }, openaiRoutes.handleResponses],
     ['/v1/responses/compact', { model: 'gpt-5' }, openaiRoutes.handleResponses],
     ['/images/generations', { prompt: 'test' }, handleImages]
-  ])('%s returns a local 429 before forwarding', async (path, body, handler) => {
-    redis.incrConcurrency.mockResolvedValueOnce(0)
+  ])('%s reports a queue timeout without forwarding', async (path, body, handler) => {
+    waitForOAuthAccountSlot.mockResolvedValueOnce({ status: 'timeout' })
     const res = createRes()
     await handler(createReq({ path, body, apiKeyOverrides: { id: `key-${path}` } }), res)
     expect(res.statusCode).toBe(429)
-    expect(res.payload.error.code).toBe('account_concurrency_limit')
-    expect(redis.incrConcurrency).toHaveBeenCalledWith(
-      'openai_oauth_account:oauth-1',
-      expect.any(String),
-      expect.any(Number),
-      2
-    )
+    expect(res.payload.error.code).toBe('account_concurrency_queue_timeout')
+    expect(waitForOAuthAccountSlot).toHaveBeenCalledWith('oauth-1', res)
     expect(axios.post).not.toHaveBeenCalled()
     expect(unifiedOpenAIScheduler.markAccountUnauthorized).not.toHaveBeenCalled()
     expect(unifiedOpenAIScheduler.markAccountRateLimited).not.toHaveBeenCalled()
   })
 
   test('fails closed when Redis is unavailable', async () => {
-    redis.incrConcurrency.mockRejectedValueOnce(new Error('Redis unavailable'))
+    waitForOAuthAccountSlot.mockRejectedValueOnce(new Error('Redis unavailable'))
     const res = createRes()
     await openaiRoutes.handleResponses(createReq({ body: { model: 'gpt-5' } }), res)
     expect(res.statusCode).toBe(503)
     expect(axios.post).not.toHaveBeenCalled()
     expect(unifiedOpenAIScheduler.markAccountUnauthorized).not.toHaveBeenCalled()
+  })
+
+  test('checks the selected account again after a wait before using its credentials', async () => {
+    waitForOAuthAccountSlot.mockResolvedValueOnce({
+      status: 'acquired',
+      signal: new AbortController().signal,
+      waited: true
+    })
+    unifiedOpenAIScheduler.isAccountAvailable.mockResolvedValueOnce(false)
+    const res = createRes()
+    await openaiRoutes.handleResponses(createReq({ body: { model: 'gpt-5' } }), res)
+    expect(res.statusCode).toBe(503)
+    expect(openaiAccountService.decrypt).not.toHaveBeenCalled()
+    expect(axios.post).not.toHaveBeenCalled()
   })
 })
 

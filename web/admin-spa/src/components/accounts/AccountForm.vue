@@ -2077,7 +2077,10 @@
                 type="number"
               />
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                使用此账号的所有 CRS API Key 共用此上限。0 表示不限制，超出上限的请求返回 429。
+                使用此账号的所有 CRS API Key 共用此上限。0 表示不限制。
+                {{
+                  form.platform === 'openai' ? '并发已满时按顺序排队。' : '超出上限的请求返回 429。'
+                }}
               </p>
             </div>
 
@@ -3241,7 +3244,10 @@
               type="number"
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              使用此账号的所有 CRS API Key 共用此上限。0 表示不限制，超出上限的请求返回 429。
+              使用此账号的所有 CRS API Key 共用此上限。0 表示不限制。
+              {{
+                form.platform === 'openai' ? '并发已满时按顺序排队。' : '超出上限的请求返回 429。'
+              }}
             </p>
           </div>
 

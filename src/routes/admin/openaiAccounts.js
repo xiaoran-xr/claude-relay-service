@@ -15,6 +15,7 @@ const logger = require('../../utils/logger')
 const ProxyHelper = require('../../utils/proxyHelper')
 const webhookNotifier = require('../../utils/webhookNotifier')
 const { formatAccountExpiry, mapExpiryField } = require('./utils')
+const { getOAuthQueueLength } = require('../../utils/openaiOAuthQueue')
 const {
   getOAuthConcurrencyKey,
   parseMaxConcurrentTasks
@@ -286,15 +287,17 @@ router.get('/', authenticateAdmin, async (req, res) => {
     const accountsWithStats = await Promise.all(
       accounts.map(async (account) => {
         try {
-          const [usageStats, groupInfos, activeTaskCount] = await Promise.all([
+          const [usageStats, groupInfos, activeTaskCount, queuedTaskCount] = await Promise.all([
             redis.getAccountUsageStats(account.id, 'openai'),
             fetchAccountGroups(account.id),
-            redis.getConcurrency(getOAuthConcurrencyKey(account.id))
+            redis.getConcurrency(getOAuthConcurrencyKey(account.id)),
+            getOAuthQueueLength(account.id)
           ])
           const formattedAccount = formatAccountExpiry(account)
           return {
             ...formattedAccount,
             activeTaskCount,
+            queuedTaskCount,
             groupInfos,
             usage: {
               daily: usageStats.daily,
