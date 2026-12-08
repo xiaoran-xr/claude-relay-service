@@ -687,19 +687,14 @@ update_service() {
         
         # 使用 sparse-checkout 来只获取需要的文件，添加重试机制
         local clone_success=false
+        local web_remote
+        web_remote=$(git remote get-url origin) || return 1
         for attempt in 1 2 3; do
             print_info "尝试下载前端文件 (第 $attempt 次)..."
             
             if git clone --depth 1 --branch web-dist --single-branch \
-                https://github.com/Wei-Shaw/claude-relay-service.git \
+                "$web_remote" \
                 "$TEMP_CLONE_DIR" 2>/dev/null; then
-                clone_success=true
-                break
-            fi
-            
-            # 如果 HTTPS 失败，尝试使用当前仓库的 remote URL
-            REPO_URL=$(git config --get remote.origin.url)
-            if git clone --depth 1 --branch web-dist --single-branch "$REPO_URL" "$TEMP_CLONE_DIR" 2>/dev/null; then
                 clone_success=true
                 break
             fi
