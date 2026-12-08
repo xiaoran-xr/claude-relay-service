@@ -15,8 +15,24 @@ const logger = require('../../utils/logger')
 const ProxyHelper = require('../../utils/proxyHelper')
 const webhookNotifier = require('../../utils/webhookNotifier')
 const { formatAccountExpiry, mapExpiryField } = require('./utils')
+const { getOAuthQueueLength } = require('../../utils/openaiOAuthQueue')
+const {
+  getOAuthConcurrencyKey,
+  parseMaxConcurrentTasks
+} = require('../../utils/openaiAccountConcurrency')
 
 const router = express.Router()
+
+function validateConcurrencyLimit(req, res, next) {
+  if (req.body.maxConcurrentTasks !== undefined) {
+    try {
+      req.body.maxConcurrentTasks = parseMaxConcurrentTasks(req.body.maxConcurrentTasks)
+    } catch (error) {
+      return res.status(400).json({ success: false, message: error.message })
+    }
+  }
+  return next()
+}
 
 // OpenAI OAuth 配置
 const OPENAI_CONFIG = {
@@ -271,11 +287,17 @@ router.get('/', authenticateAdmin, async (req, res) => {
     const accountsWithStats = await Promise.all(
       accounts.map(async (account) => {
         try {
-          const usageStats = await redis.getAccountUsageStats(account.id, 'openai')
-          const groupInfos = await fetchAccountGroups(account.id)
+          const [usageStats, groupInfos, activeTaskCount, queuedTaskCount] = await Promise.all([
+            redis.getAccountUsageStats(account.id, 'openai'),
+            fetchAccountGroups(account.id),
+            redis.getConcurrency(getOAuthConcurrencyKey(account.id)),
+            getOAuthQueueLength(account.id)
+          ])
           const formattedAccount = formatAccountExpiry(account)
           return {
             ...formattedAccount,
+            activeTaskCount,
+            queuedTaskCount,
             groupInfos,
             usage: {
               daily: usageStats.daily,
@@ -317,7 +339,7 @@ router.get('/', authenticateAdmin, async (req, res) => {
 })
 
 // 创建 OpenAI 账户
-router.post('/', authenticateAdmin, async (req, res) => {
+router.post('/', authenticateAdmin, validateConcurrencyLimit, async (req, res) => {
   try {
     const {
       name,
@@ -347,6 +369,7 @@ router.post('/', authenticateAdmin, async (req, res) => {
       description: description || '',
       accountType: accountType || 'shared',
       priority: priority || 50,
+      maxConcurrentTasks: req.body.maxConcurrentTasks,
       rateLimitDuration:
         rateLimitDuration !== undefined && rateLimitDuration !== null ? rateLimitDuration : 60,
       openaiOauth: openaiOauth || {},
@@ -476,7 +499,7 @@ router.post('/', authenticateAdmin, async (req, res) => {
 })
 
 // 更新 OpenAI 账户
-router.put('/:id', authenticateAdmin, async (req, res) => {
+router.put('/:id', authenticateAdmin, validateConcurrencyLimit, async (req, res) => {
   try {
     const { id } = req.params
     const updates = req.body

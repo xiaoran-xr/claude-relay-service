@@ -878,6 +878,22 @@
                     >
                       绑定: {{ account.boundApiKeysCount || 0 }} 个API Key
                     </span>
+                    <div
+                      v-if="account.platform === 'openai' && account.activeTaskCount != null"
+                      class="text-xs"
+                    >
+                      账号并发
+                      <span :class="getConcurrencyLabelClass(account)">
+                        {{ account.activeTaskCount }} /
+                        {{ Number(account.maxConcurrentTasks) || '无限制' }}
+                      </span>
+                      <span
+                        v-if="account.queuedTaskCount > 0"
+                        class="ml-1 text-gray-500 dark:text-gray-400"
+                      >
+                        排队 {{ account.queuedTaskCount }}
+                      </span>
+                    </div>
                   </div>
                 </td>
                 <td class="whitespace-nowrap px-3 py-4 text-sm">
@@ -1393,6 +1409,18 @@
                           ${{ formatCost(account.rollingUsage?.[window.key]?.cost || 0) }}
                         </span>
                       </div>
+                    </div>
+                  </div>
+                  <div
+                    v-else-if="
+                      account.platform === 'openai-responses' && account.activeTaskCount != null
+                    "
+                    class="space-y-1 text-xs"
+                  >
+                    <div class="text-gray-600 dark:text-gray-300">账号并发</div>
+                    <div :class="getConcurrencyLabelClass(account)">
+                      {{ Number(account.activeTaskCount || 0) }} /
+                      {{ Number(account.maxConcurrentTasks || 0) || '无限制' }}
                     </div>
                   </div>
                   <div v-else class="text-sm text-gray-400">
@@ -1970,6 +1998,19 @@
               <div v-else class="text-xs text-gray-400">暂无统计</div>
             </div>
             <div v-else-if="account.platform === 'openai'" class="space-y-2">
+              <div v-if="account.activeTaskCount != null" class="text-xs">
+                账号并发
+                <span :class="getConcurrencyLabelClass(account)">
+                  {{ account.activeTaskCount }} /
+                  {{ Number(account.maxConcurrentTasks) || '无限制' }}
+                </span>
+                <span
+                  v-if="account.queuedTaskCount > 0"
+                  class="ml-1 text-gray-500 dark:text-gray-400"
+                >
+                  排队 {{ account.queuedTaskCount }}
+                </span>
+              </div>
               <div v-if="hasAnyCodexWindow(account.codexUsage)" class="space-y-2">
                 <div
                   v-if="hasCodexWindow(account.codexUsage.primary)"

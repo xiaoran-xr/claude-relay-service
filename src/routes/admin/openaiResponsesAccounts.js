@@ -15,6 +15,12 @@ const webhookNotifier = require('../../utils/webhookNotifier')
 const { formatAccountExpiry, mapExpiryField } = require('./utils')
 const { createOpenAITestPayload, extractErrorMessage } = require('../../utils/testPayloadHelper')
 const { getProxyAgent } = require('../../utils/proxyHelper')
+const {
+  acquireOfficialAccountSlot,
+  getOfficialAccountConcurrency,
+  isOfficialOpenAIBaseApi,
+  parseMaxConcurrentTasks
+} = require('../../utils/officialOpenAIConcurrency')
 
 const router = express.Router()
 
@@ -110,7 +116,8 @@ router.get('/openai-responses-accounts', authenticateAdmin, async (req, res) => 
     }
 
     // 处理额度信息、使用统计和绑定的 API Key 数量
-    const accountsWithStats = accounts.map((account) => {
+    const activeTaskCounts = await Promise.all(accounts.map(getOfficialAccountConcurrency))
+    const accountsWithStats = accounts.map((account, index) => {
       const usageStats = allUsageStatsMap.get(account.id) || {
         daily: { requests: 0, tokens: 0, allTokens: 0 },
         total: { requests: 0, tokens: 0, allTokens: 0 },
@@ -126,6 +133,7 @@ router.get('/openai-responses-accounts', authenticateAdmin, async (req, res) => 
         ...formattedAccount,
         groupInfos,
         boundApiKeysCount: boundCount,
+        activeTaskCount: activeTaskCounts[index],
         usage: {
           daily: { ...usageStats.daily, cost: dailyCost },
           total: usageStats.total,
@@ -145,6 +153,15 @@ router.get('/openai-responses-accounts', authenticateAdmin, async (req, res) => 
 router.post('/openai-responses-accounts', authenticateAdmin, async (req, res) => {
   try {
     const accountData = req.body
+
+    try {
+      const limit = parseMaxConcurrentTasks(accountData.maxConcurrentTasks)
+      if (limit > 0 && !isOfficialOpenAIBaseApi(accountData.baseApi)) {
+        throw new Error('Account concurrency control requires the official OpenAI API URL')
+      }
+    } catch (error) {
+      return res.status(400).json({ success: false, error: error.message })
+    }
 
     // 验证分组类型
     if (
@@ -205,6 +222,20 @@ router.put('/openai-responses-accounts/:id', authenticateAdmin, async (req, res)
 
     // ✅ 【新增】映射字段名：前端的 expiresAt -> 后端的 subscriptionExpiresAt
     const mappedUpdates = mapExpiryField(updates, 'OpenAI-Responses', id)
+
+    if (mappedUpdates.maxConcurrentTasks !== undefined) {
+      try {
+        const limit = parseMaxConcurrentTasks(mappedUpdates.maxConcurrentTasks)
+        if (
+          limit > 0 &&
+          !isOfficialOpenAIBaseApi(mappedUpdates.baseApi || currentAccount.baseApi)
+        ) {
+          throw new Error('Account concurrency control requires the official OpenAI API URL')
+        }
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message })
+      }
+    }
 
     // 验证priority的有效性（1-100）
     if (mappedUpdates.priority !== undefined) {
@@ -501,6 +532,18 @@ router.post('/openai-responses-accounts/:accountId/test', authenticateAdmin, asy
         requestConfig.httpsAgent = agent
         requestConfig.httpAgent = agent
       }
+    }
+
+    const abortController = new AbortController()
+    requestConfig.signal = abortController.signal
+    if (!(await acquireOfficialAccountSlot(account, res, abortController))) {
+      if (res.destroyed || res.writableEnded) {
+        return
+      }
+      return res.status(429).json({
+        success: false,
+        error: 'Account concurrency limit reached'
+      })
     }
 
     const response = await axios.post(apiUrl, payload, requestConfig)

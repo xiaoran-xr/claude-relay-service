@@ -15,6 +15,7 @@ const ProxyHelper = require('../utils/proxyHelper')
 const { updateRateLimitCounters } = require('../utils/rateLimitHelper')
 const { IncrementalSSEParser } = require('../utils/sseParser')
 const { getSafeMessage } = require('../utils/errorSanitizer')
+const { waitForOAuthAccountSlot } = require('../utils/openaiOAuthQueue')
 const {
   createRequestDetailMeta,
   extractOpenAICacheReadTokens
@@ -175,7 +176,7 @@ async function applyRateLimitTracking(
 }
 
 // 使用统一调度器选择 OpenAI 账户
-async function getOpenAIAuthToken(apiKeyData, sessionId = null, requestedModel = null) {
+async function getOpenAIAuthToken(apiKeyData, sessionId, requestedModel, res) {
   try {
     // 生成会话哈希（如果有会话ID）
     const sessionHash = sessionId
@@ -198,6 +199,7 @@ async function getOpenAIAuthToken(apiKeyData, sessionId = null, requestedModel =
     // 根据账户类型获取账户详情
     let account,
       accessToken,
+      reservation,
       proxy = null
 
     if (result.accountType === 'openai-responses') {
@@ -224,6 +226,18 @@ async function getOpenAIAuthToken(apiKeyData, sessionId = null, requestedModel =
       logger.info(`Selected OpenAI-Responses account: ${account.name} (${result.accountId})`)
     } else {
       // 处理普通 OpenAI 账户
+      reservation = await beginOAuthRequest(result.accountId, res)
+      if (!reservation) {
+        return null
+      }
+      if (
+        reservation.waited &&
+        !(await unifiedOpenAIScheduler.isAccountAvailable(result.accountId, 'openai'))
+      ) {
+        const error = new Error('OpenAI OAuth account became unavailable while queued')
+        error.statusCode = 503
+        throw error
+      }
       account = await openaiAccountService.getAccount(result.accountId)
       if (!account || !account.accessToken) {
         const error = new Error(`OpenAI account ${result.accountId} has no valid accessToken`)
@@ -280,6 +294,7 @@ async function getOpenAIAuthToken(apiKeyData, sessionId = null, requestedModel =
       accountId: result.accountId,
       accountName: account.name,
       accountType: result.accountType,
+      signal: reservation?.signal,
       proxy,
       account
     }
@@ -287,6 +302,37 @@ async function getOpenAIAuthToken(apiKeyData, sessionId = null, requestedModel =
     logger.error('Failed to get OpenAI auth token:', error)
     throw error
   }
+}
+
+async function beginOAuthRequest(accountId, res) {
+  try {
+    const reservation = await waitForOAuthAccountSlot(accountId, res)
+    if (res.destroyed || res.writableEnded) {
+      return null
+    }
+    if (reservation.status === 'acquired') {
+      return reservation
+    }
+    if (reservation.status === 'timeout') {
+      res.status(429).json({
+        error: {
+          message: 'Timed out waiting for an OpenAI OAuth account concurrency slot',
+          type: 'rate_limit_error',
+          code: 'account_concurrency_queue_timeout'
+        }
+      })
+    } else if (reservation.status === 'missing') {
+      res.status(404).json({ error: { message: 'OpenAI account no longer exists' } })
+    }
+  } catch (error) {
+    logger.error('Failed to reserve an OpenAI OAuth account slot:', error)
+    if (!res.destroyed && !res.writableEnded) {
+      res.status(503).json({
+        error: { message: 'Account concurrency check unavailable', type: 'server_error' }
+      })
+    }
+  }
+  return null
 }
 
 // 主处理函数，供两个路由共享
@@ -385,11 +431,11 @@ const handleResponses = async (req, res) => {
     }
 
     // 使用调度器选择账户
-    ;({ accessToken, accountId, accountType, proxy, account } = await getOpenAIAuthToken(
-      apiKeyData,
-      sessionId,
-      schedulerModel
-    ))
+    const authResult = await getOpenAIAuthToken(apiKeyData, sessionId, schedulerModel, res)
+    if (!authResult) {
+      return
+    }
+    ;({ accessToken, accountId, accountType, proxy, account } = authResult)
 
     // 如果是 OpenAI-Responses 账户，使用专门的中继服务处理
     if (accountType === 'openai-responses') {
@@ -436,6 +482,7 @@ const handleResponses = async (req, res) => {
     // 配置请求选项
     const axiosConfig = {
       headers,
+      signal: authResult.signal,
       timeout: config.requestTimeout || 600000,
       validateStatus: () => true
     }
@@ -889,6 +936,9 @@ const handleResponses = async (req, res) => {
     })
 
     upstream.data.on('error', (err) => {
+      if (res.destroyed || res.writableEnded) {
+        return
+      }
       logger.error('Upstream stream error:', err)
       if (!res.headersSent) {
         res.status(502).json({ error: { message: 'Upstream stream error' } })
@@ -909,6 +959,9 @@ const handleResponses = async (req, res) => {
     req.on('close', cleanup)
     req.on('aborted', cleanup)
   } catch (error) {
+    if (res.destroyed && error.code === 'ERR_CANCELED') {
+      return
+    }
     logger.error('Proxy to ChatGPT codex/responses failed:', error)
     // 优先使用主动设置的 statusCode，然后是上游响应的状态码，最后默认 500
     const status = error.statusCode || error.response?.status || 500
@@ -1012,7 +1065,10 @@ async function handleImages(req, res) {
     const sessionId = req.headers['session_id'] || req.body?.session_id || null
     sessionHash = sessionId ? crypto.createHash('sha256').update(sessionId).digest('hex') : null
 
-    const authResult = await getOpenAIAuthToken(apiKeyData, sessionId, 'gpt-5.4-mini')
+    const authResult = await getOpenAIAuthToken(apiKeyData, sessionId, 'gpt-5.4-mini', res)
+    if (!authResult) {
+      return
+    }
     const { accessToken, accountType, proxy, account } = authResult
     ;({ accountId } = authResult)
     if (accountType === 'openai-responses' || !accessToken) {
@@ -1073,6 +1129,7 @@ async function handleImages(req, res) {
     const proxyAgent = createProxyAgent(proxy)
     const axiosConfig = {
       headers,
+      signal: authResult.signal,
       timeout: config.requestTimeout || 600000,
       validateStatus: () => true,
       responseType: 'stream'
@@ -1293,6 +1350,9 @@ async function handleImages(req, res) {
       }
     })
     upstream.data.on('error', (e) => {
+      if (res.destroyed || res.writableEnded) {
+        return
+      }
       logger.error('Images upstream stream error:', e)
       if (!res.headersSent) {
         res.status(502).json({
@@ -1312,6 +1372,9 @@ async function handleImages(req, res) {
     req.on('close', cleanup)
     req.on('aborted', cleanup)
   } catch (error) {
+    if (res.destroyed && error.code === 'ERR_CANCELED') {
+      return
+    }
     logger.error('handleImages error:', error)
     const status = error.statusCode || error.response?.status || 500
 

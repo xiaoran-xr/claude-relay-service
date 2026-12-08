@@ -277,7 +277,7 @@ class UnifiedOpenAIScheduler {
         const mappedAccount = await this._getSessionMapping(sessionHash)
         if (mappedAccount) {
           // 验证映射的账户是否仍然可用
-          const isAvailable = await this._isAccountAvailable(
+          const isAvailable = await this.isAccountAvailable(
             mappedAccount.accountId,
             mappedAccount.accountType
           )
@@ -519,13 +519,13 @@ class UnifiedOpenAIScheduler {
   }
 
   // 🔍 检查账户是否可用
-  async _isAccountAvailable(accountId, accountType) {
+  async isAccountAvailable(accountId, accountType) {
     try {
       if (accountType === 'openai') {
         const account = await openaiAccountService.getAccount(accountId)
         if (
           !account ||
-          !account.isActive ||
+          (account.isActive !== true && account.isActive !== 'true') ||
           account.status === 'error' ||
           account.status === 'unauthorized'
         ) {
@@ -840,7 +840,7 @@ class UnifiedOpenAIScheduler {
           // 验证映射的账户是否仍然可用并且在分组中
           const isInGroup = await this._isAccountInGroup(mappedAccount.accountId, groupId)
           if (isInGroup) {
-            const isAvailable = await this._isAccountAvailable(
+            const isAvailable = await this.isAccountAvailable(
               mappedAccount.accountId,
               mappedAccount.accountType
             )

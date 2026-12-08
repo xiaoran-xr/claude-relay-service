@@ -461,6 +461,7 @@ async function createAccount(accountData) {
     accountType: accountData.accountType || 'shared',
     groupId: accountData.groupId || null,
     priority: accountData.priority || 50,
+    maxConcurrentTasks: accountData.maxConcurrentTasks ?? 0,
     rateLimitDuration:
       accountData.rateLimitDuration !== undefined && accountData.rateLimitDuration !== null
         ? accountData.rateLimitDuration
@@ -743,6 +744,7 @@ async function getAllAccounts() {
       // 不解密敏感字段，只返回基本信息
       accounts.push({
         ...accountData,
+        maxConcurrentTasks: Number(accountData.maxConcurrentTasks || 0),
         isActive: accountData.isActive === 'true',
         schedulable: accountData.schedulable !== 'false',
         openaiOauth: maskedOauth,
