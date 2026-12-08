@@ -1233,6 +1233,13 @@
                     </div>
                   </div>
                   <div v-else-if="account.platform === 'openai'" class="space-y-2">
+                    <div v-if="account.activeTaskCount != null" class="text-xs">
+                      账号并发
+                      <span :class="getConcurrencyLabelClass(account)">
+                        {{ account.activeTaskCount }} /
+                        {{ Number(account.maxConcurrentTasks) || '无限制' }}
+                      </span>
+                    </div>
                     <div v-if="hasAnyCodexWindow(account.codexUsage)" class="space-y-2">
                       <div
                         v-if="hasCodexWindow(account.codexUsage.primary)"
@@ -1982,6 +1989,13 @@
               <div v-else class="text-xs text-gray-400">暂无统计</div>
             </div>
             <div v-else-if="account.platform === 'openai'" class="space-y-2">
+              <div v-if="account.activeTaskCount != null" class="text-xs">
+                账号并发
+                <span :class="getConcurrencyLabelClass(account)">
+                  {{ account.activeTaskCount }} /
+                  {{ Number(account.maxConcurrentTasks) || '无限制' }}
+                </span>
+              </div>
               <div v-if="hasAnyCodexWindow(account.codexUsage)" class="space-y-2">
                 <div
                   v-if="hasCodexWindow(account.codexUsage.primary)"

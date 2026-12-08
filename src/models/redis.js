@@ -3342,7 +3342,8 @@ class RedisClient {
   }
 
   // 增加并发计数（基于租约的有序集合）
-  async incrConcurrency(apiKeyId, requestId, leaseSeconds = null) {
+  // With a positive limit, return 0 without adding a lease when capacity is exhausted.
+  async incrConcurrency(apiKeyId, requestId, leaseSeconds = null, limit = 0) {
     if (!requestId) {
       throw new Error('Request ID is required for concurrency tracking')
     }
@@ -3362,8 +3363,12 @@ class RedisClient {
         local expireAt = tonumber(ARGV[2])
         local now = tonumber(ARGV[3])
         local ttl = tonumber(ARGV[4])
+        local limit = tonumber(ARGV[5])
 
         redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
+        if limit > 0 and redis.call('ZCARD', key) >= limit then
+          return 0
+        end
         redis.call('ZADD', key, expireAt, member)
 
         if ttl > 0 then
@@ -3374,7 +3379,7 @@ class RedisClient {
         return count
       `
 
-      const count = await this.client.eval(luaScript, 1, key, requestId, expireAt, now, ttl)
+      const count = await this.client.eval(luaScript, 1, key, requestId, expireAt, now, ttl, limit)
       logger.database(
         `🔢 Incremented concurrency for key ${apiKeyId}: ${count} (request ${requestId})`
       )

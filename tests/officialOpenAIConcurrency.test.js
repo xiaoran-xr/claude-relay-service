@@ -39,8 +39,11 @@ describe('official OpenAI account concurrency', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     slots = new Map()
-    redis.incrConcurrency.mockImplementation(async (key, requestId) => {
+    redis.incrConcurrency.mockImplementation(async (key, requestId, leaseSeconds, limit) => {
       const requests = slots.get(key) || new Set()
+      if (limit > 0 && requests.size >= limit) {
+        return 0
+      }
       requests.add(requestId)
       slots.set(key, requests)
       return requests.size
@@ -81,7 +84,7 @@ describe('official OpenAI account concurrency', () => {
     first.res.emit('close')
     expect(first.controller.signal.aborted).toBe(true)
     expect(await getOfficialAccountConcurrency(account)).toBe(0)
-    expect(redis.decrConcurrency).toHaveBeenCalledTimes(2)
+    expect(redis.decrConcurrency).toHaveBeenCalledTimes(1)
 
     expect(await acquireOfficialAccountSlot(account, second.res, second.controller)).toBe(true)
     second.res.emit('close')

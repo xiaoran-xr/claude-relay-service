@@ -1,4 +1,5 @@
 const crypto = require('crypto')
+const { EventEmitter } = require('events')
 
 const mockRouter = {
   get: jest.fn(),
@@ -59,7 +60,9 @@ jest.mock('../src/services/apiKeyService', () => ({
 }))
 
 jest.mock('../src/models/redis', () => ({
-  getUsageStats: jest.fn()
+  getUsageStats: jest.fn(),
+  incrConcurrency: jest.fn().mockResolvedValue(1),
+  decrConcurrency: jest.fn().mockResolvedValue(0)
 }))
 
 jest.mock('../src/utils/logger', () => ({
@@ -103,6 +106,8 @@ const openaiAccountService = require('../src/services/account/openaiAccountServi
 const openaiResponsesAccountService = require('../src/services/account/openaiResponsesAccountService')
 const openaiResponsesRelayService = require('../src/services/relay/openaiResponsesRelayService')
 const openaiRoutes = require('../src/routes/openaiRoutes')
+const redis = require('../src/models/redis')
+const handleImages = mockRouter.post.mock.calls.find(([path]) => path === '/images/generations')[2]
 
 function createHash(value) {
   return crypto.createHash('sha256').update(value).digest('hex')
@@ -136,7 +141,7 @@ function createReq({
 }
 
 function createRes() {
-  const res = {
+  const res = Object.assign(new EventEmitter(), {
     statusCode: 200,
     headers: {},
     destroyed: false,
@@ -148,6 +153,8 @@ function createRes() {
     }),
     json: jest.fn((payload) => {
       res.payload = payload
+      res.writableEnded = true
+      res.emit('finish')
       return res
     }),
     setHeader: jest.fn((key, value) => {
@@ -157,9 +164,56 @@ function createRes() {
       res.headers[key] = value
       return res
     })
-  }
+  })
   return res
 }
+
+describe('OpenAI OAuth account concurrency at the relay', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    unifiedOpenAIScheduler.selectAccountForApiKey.mockResolvedValue({
+      accountId: 'oauth-1',
+      accountType: 'openai'
+    })
+    openaiAccountService.getAccount.mockResolvedValue({
+      id: 'oauth-1',
+      accessToken: 'test-token',
+      maxConcurrentTasks: '2'
+    })
+    openaiAccountService.decrypt.mockReturnValue('test-token')
+  })
+
+  test.each([
+    ['/responses', { model: 'gpt-5', stream: true }, openaiRoutes.handleResponses],
+    ['/v1/responses', { model: 'gpt-5', stream: false }, openaiRoutes.handleResponses],
+    ['/v1/responses/compact', { model: 'gpt-5' }, openaiRoutes.handleResponses],
+    ['/images/generations', { prompt: 'test' }, handleImages]
+  ])('%s returns a local 429 before forwarding', async (path, body, handler) => {
+    redis.incrConcurrency.mockResolvedValueOnce(0)
+    const res = createRes()
+    await handler(createReq({ path, body, apiKeyOverrides: { id: `key-${path}` } }), res)
+    expect(res.statusCode).toBe(429)
+    expect(res.payload.error.code).toBe('account_concurrency_limit')
+    expect(redis.incrConcurrency).toHaveBeenCalledWith(
+      'openai_oauth_account:oauth-1',
+      expect.any(String),
+      expect.any(Number),
+      2
+    )
+    expect(axios.post).not.toHaveBeenCalled()
+    expect(unifiedOpenAIScheduler.markAccountUnauthorized).not.toHaveBeenCalled()
+    expect(unifiedOpenAIScheduler.markAccountRateLimited).not.toHaveBeenCalled()
+  })
+
+  test('fails closed when Redis is unavailable', async () => {
+    redis.incrConcurrency.mockRejectedValueOnce(new Error('Redis unavailable'))
+    const res = createRes()
+    await openaiRoutes.handleResponses(createReq({ body: { model: 'gpt-5' } }), res)
+    expect(res.statusCode).toBe(503)
+    expect(axios.post).not.toHaveBeenCalled()
+    expect(unifiedOpenAIScheduler.markAccountUnauthorized).not.toHaveBeenCalled()
+  })
+})
 
 describe('openai responses payload toggles', () => {
   beforeEach(() => {

@@ -15,6 +15,7 @@ const ProxyHelper = require('../utils/proxyHelper')
 const { updateRateLimitCounters } = require('../utils/rateLimitHelper')
 const { IncrementalSSEParser } = require('../utils/sseParser')
 const { getSafeMessage } = require('../utils/errorSanitizer')
+const { acquireAccountSlot, getOAuthConcurrencyKey } = require('../utils/openaiAccountConcurrency')
 const {
   createRequestDetailMeta,
   extractOpenAICacheReadTokens
@@ -289,6 +290,33 @@ async function getOpenAIAuthToken(apiKeyData, sessionId = null, requestedModel =
   }
 }
 
+async function beginOAuthRequest(account, res) {
+  const controller = new AbortController()
+  const key = getOAuthConcurrencyKey(account.id)
+  try {
+    if (await acquireAccountSlot(key, account.maxConcurrentTasks, res, controller)) {
+      return controller.signal
+    }
+    if (!res.destroyed && !res.writableEnded) {
+      res.status(429).json({
+        error: {
+          message: 'OpenAI OAuth account concurrency limit reached',
+          type: 'rate_limit_error',
+          code: 'account_concurrency_limit'
+        }
+      })
+    }
+  } catch (error) {
+    logger.error('Failed to reserve an OpenAI OAuth account slot:', error)
+    if (!res.destroyed && !res.writableEnded) {
+      res.status(503).json({
+        error: { message: 'Account concurrency check unavailable', type: 'server_error' }
+      })
+    }
+  }
+  return null
+}
+
 // 主处理函数，供两个路由共享
 const handleResponses = async (req, res) => {
   let upstream = null
@@ -434,8 +462,13 @@ const handleResponses = async (req, res) => {
     const proxyAgent = createProxyAgent(proxy)
 
     // 配置请求选项
+    const signal = await beginOAuthRequest(account, res)
+    if (!signal) {
+      return
+    }
     const axiosConfig = {
       headers,
+      signal,
       timeout: config.requestTimeout || 600000,
       validateStatus: () => true
     }
@@ -889,6 +922,9 @@ const handleResponses = async (req, res) => {
     })
 
     upstream.data.on('error', (err) => {
+      if (res.destroyed || res.writableEnded) {
+        return
+      }
       logger.error('Upstream stream error:', err)
       if (!res.headersSent) {
         res.status(502).json({ error: { message: 'Upstream stream error' } })
@@ -909,6 +945,9 @@ const handleResponses = async (req, res) => {
     req.on('close', cleanup)
     req.on('aborted', cleanup)
   } catch (error) {
+    if (res.destroyed && error.code === 'ERR_CANCELED') {
+      return
+    }
     logger.error('Proxy to ChatGPT codex/responses failed:', error)
     // 优先使用主动设置的 statusCode，然后是上游响应的状态码，最后默认 500
     const status = error.statusCode || error.response?.status || 500
@@ -1071,8 +1110,13 @@ async function handleImages(req, res) {
       version: '0.144.5'
     }
     const proxyAgent = createProxyAgent(proxy)
+    const signal = await beginOAuthRequest(account, res)
+    if (!signal) {
+      return
+    }
     const axiosConfig = {
       headers,
+      signal,
       timeout: config.requestTimeout || 600000,
       validateStatus: () => true,
       responseType: 'stream'
@@ -1293,6 +1337,9 @@ async function handleImages(req, res) {
       }
     })
     upstream.data.on('error', (e) => {
+      if (res.destroyed || res.writableEnded) {
+        return
+      }
       logger.error('Images upstream stream error:', e)
       if (!res.headersSent) {
         res.status(502).json({
@@ -1312,6 +1359,9 @@ async function handleImages(req, res) {
     req.on('close', cleanup)
     req.on('aborted', cleanup)
   } catch (error) {
+    if (res.destroyed && error.code === 'ERR_CANCELED') {
+      return
+    }
     logger.error('handleImages error:', error)
     const status = error.statusCode || error.response?.status || 500
 

@@ -1795,23 +1795,6 @@
                 </p>
               </div>
 
-              <div v-if="isOfficialOpenAIAccount">
-                <label class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                  最大并发请求数
-                </label>
-                <input
-                  v-model.number="form.maxConcurrentTasks"
-                  class="form-input w-full border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
-                  min="0"
-                  placeholder="0 表示不限制"
-                  step="1"
-                  type="number"
-                />
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  该官方 API 账号的所有 API Key 共用此上限，0 表示不限制。
-                </p>
-              </div>
-
               <!-- 限流时长字段 - 隐藏不显示，使用默认值60 -->
               <input v-model.number="form.rateLimitDuration" type="hidden" value="60" />
             </div>
@@ -2075,6 +2058,27 @@
                   </div>
                 </div>
               </label>
+            </div>
+
+            <div v-if="supportsOpenAIConcurrency">
+              <label
+                class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300"
+                for="openai-max-concurrent-tasks"
+              >
+                最大并发请求数
+              </label>
+              <input
+                id="openai-max-concurrent-tasks"
+                v-model.number="form.maxConcurrentTasks"
+                class="form-input w-full border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
+                min="0"
+                placeholder="0 表示不限制"
+                step="1"
+                type="number"
+              />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                使用此账号的所有 CRS API Key 共用此上限。0 表示不限制，超出上限的请求返回 429。
+              </p>
             </div>
 
             <!-- 所有平台的优先级设置 -->
@@ -3220,6 +3224,27 @@
             </label>
           </div>
 
+          <div v-if="supportsOpenAIConcurrency">
+            <label
+              class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300"
+              for="openai-max-concurrent-tasks"
+            >
+              最大并发请求数
+            </label>
+            <input
+              id="openai-max-concurrent-tasks"
+              v-model.number="form.maxConcurrentTasks"
+              class="form-input w-full border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
+              min="0"
+              placeholder="0 表示不限制"
+              step="1"
+              type="number"
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              使用此账号的所有 CRS API Key 共用此上限。0 表示不限制，超出上限的请求返回 429。
+            </p>
+          </div>
+
           <!-- 所有平台的优先级设置（编辑模式） -->
           <div>
             <label class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300"
@@ -3736,22 +3761,6 @@
             </div>
 
             <!-- 官方 OpenAI API 账号并发控制 -->
-            <div v-if="isOfficialOpenAIAccount">
-              <label class="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                最大并发请求数
-              </label>
-              <input
-                v-model.number="form.maxConcurrentTasks"
-                class="form-input w-full border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200"
-                min="0"
-                placeholder="0 表示不限制"
-                step="1"
-                type="number"
-              />
-              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                该官方 API 账号的所有 API Key 共用此上限，0 表示不限制。
-              </p>
-            </div>
           </div>
 
           <!-- Gemini API 特定字段（编辑模式）-->
@@ -4811,8 +4820,12 @@ const isOfficialOpenAIAccount = computed(() => {
   }
 })
 
+const supportsOpenAIConcurrency = computed(
+  () => form.value.platform === 'openai' || isOfficialOpenAIAccount.value
+)
+
 const isValidOpenAIConcurrency = () => {
-  if (!isOfficialOpenAIAccount.value) {
+  if (!supportsOpenAIConcurrency.value) {
     return true
   }
   const limit = Number(form.value.maxConcurrentTasks)
@@ -4991,6 +5004,11 @@ const nextStep = async () => {
     if (!form.value.name || form.value.name.trim() === '') {
       errors.value.name = '请填写账户名称'
     }
+    return
+  }
+
+  if (!isValidOpenAIConcurrency()) {
+    showToast('最大并发请求数必须为非负整数', 'error')
     return
   }
 
@@ -5405,6 +5423,7 @@ const handleOAuthSuccess = async (tokenInfoOrList) => {
       // 添加 Gemini 优先级
       data.priority = form.value.priority || 50
     } else if (currentPlatform === 'openai') {
+      data.maxConcurrentTasks = Number(form.value.maxConcurrentTasks)
       data.openaiOauth = tokenInfo.tokens || tokenInfo
       data.accountInfo = tokenInfo.accountInfo
       data.priority = form.value.priority || 50
@@ -5574,12 +5593,13 @@ const createAccount = async () => {
     }
   }
 
+  if (!isValidOpenAIConcurrency()) {
+    showToast('最大并发请求数必须为非负整数', 'error')
+    return
+  }
+
   // OpenAI-Responses 验证
   if (form.value.platform === 'openai-responses') {
-    if (!isValidOpenAIConcurrency()) {
-      showToast('最大并发请求数必须为非负整数', 'error')
-      return
-    }
     if (!form.value.baseApi || form.value.baseApi.trim() === '') {
       errors.value.baseApi = '请填写 API 基础地址'
       hasError = true
@@ -5784,6 +5804,7 @@ const createAccount = async () => {
       data.priority = form.value.priority || 50
     } else if (form.value.platform === 'openai') {
       // OpenAI手动模式需要构建openaiOauth对象
+      data.maxConcurrentTasks = Number(form.value.maxConcurrentTasks)
       const expiresInMs = form.value.refreshToken
         ? 10 * 60 * 1000 // 10分钟
         : 365 * 24 * 60 * 60 * 1000 // 1年
@@ -6204,8 +6225,8 @@ const updateAccount = async () => {
       }
     }
 
-    // OpenAI 账号优先级更新
     if (props.account.platform === 'openai') {
+      data.maxConcurrentTasks = Number(form.value.maxConcurrentTasks)
       data.priority = form.value.priority || 50
     }
 
