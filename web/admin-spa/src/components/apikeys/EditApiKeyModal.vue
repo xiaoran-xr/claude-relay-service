@@ -887,7 +887,7 @@
             <div v-if="form.enableModelRestriction" class="space-y-3">
               <div>
                 <label class="mb-2 block text-sm font-medium text-gray-600 dark:text-gray-400"
-                  >限制的模型列表</label
+                  >模型限制关键词</label
                 >
                 <div
                   class="mb-3 flex min-h-[32px] flex-wrap gap-2 rounded-lg border border-gray-200 bg-gray-50 p-2 dark:border-gray-600 dark:bg-gray-700"
@@ -937,8 +937,10 @@
                   <div class="flex gap-2">
                     <input
                       v-model="form.modelInput"
+                      autocapitalize="off"
                       class="form-input flex-1 border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:placeholder-gray-400"
-                      placeholder="输入模型名称，按回车添加"
+                      placeholder="输入关键词，按回车添加，多个用逗号分隔"
+                      spellcheck="false"
                       type="text"
                       @keydown.enter.prevent="addRestrictedModel"
                     />
@@ -952,7 +954,8 @@
                   </div>
                 </div>
                 <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                  设置此API Key无法访问的模型，例如：claude-opus-4-20250514
+                  模型名包含任一关键词即禁止使用，不区分大小写。例如 Astra 可限制 gpt-6.3-astra 和
+                  gpt-6-astra。
                 </p>
               </div>
             </div>
@@ -1045,6 +1048,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { showToast } from '@/utils/tools'
+import { useModelKeywords, uniqueModelKeywords } from '@/utils/modelKeywords'
 import { useClientsStore } from '@/stores/clients'
 import { useApiKeysStore } from '@/stores/apiKeys'
 import * as httpApis from '@/utils/http_apis'
@@ -1207,33 +1211,8 @@ const updatePermissions = () => {
   // form.permissions 已经是数组，由 v-model 自动管理
 }
 
-// 添加限制的模型
-const addRestrictedModel = () => {
-  if (form.modelInput && !form.restrictedModels.includes(form.modelInput)) {
-    form.restrictedModels.push(form.modelInput)
-    form.modelInput = ''
-  }
-}
-
-// 移除限制的模型
-const removeRestrictedModel = (index) => {
-  form.restrictedModels.splice(index, 1)
-}
-
-// 常用模型列表
-const commonModels = ref(['claude-opus-4-20250514', 'claude-opus-4-1-20250805'])
-
-// 可用的快捷模型（过滤掉已在限制列表中的）
-const availableQuickModels = computed(() => {
-  return commonModels.value.filter((model) => !form.restrictedModels.includes(model))
-})
-
-// 快速添加限制的模型
-const quickAddRestrictedModel = (model) => {
-  if (!form.restrictedModels.includes(model)) {
-    form.restrictedModels.push(model)
-  }
-}
+const { availableQuickModels, addRestrictedModel, quickAddRestrictedModel, removeRestrictedModel } =
+  useModelKeywords(form)
 
 // 标签管理方法
 const addTag = () => {
@@ -1325,6 +1304,9 @@ watch(
 
 // 更新 API Key
 const updateApiKey = async () => {
+  if (form.enableModelRestriction && form.modelInput.trim()) {
+    addRestrictedModel()
+  }
   // 检查是否设置了时间窗口但费用限制为0
   if (form.rateLimitWindow && (!form.rateLimitCost || parseFloat(form.rateLimitCost) === 0)) {
     const confirmed = await showConfirm(
@@ -1784,7 +1766,8 @@ onMounted(async () => {
   form.bedrockAccountId = props.apiKey.bedrockAccountId || ''
   form.droidAccountId = props.apiKey.droidAccountId || ''
   form.grokAccountId = props.apiKey.grokAccountId || ''
-  form.restrictedModels = props.apiKey.restrictedModels || []
+  form.restrictedModels = uniqueModelKeywords(props.apiKey.restrictedModels || [])
+  form.modelInput = ''
   form.allowedClients = props.apiKey.allowedClients || []
   form.tags = props.apiKey.tags || []
   // 从后端数据中获取实际的启用状态，强制转换为布尔值（Redis返回的是字符串）

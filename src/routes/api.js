@@ -8,7 +8,7 @@ const unifiedClaudeScheduler = require('../services/scheduler/unifiedClaudeSched
 const apiKeyService = require('../services/apiKeyService')
 const { authenticateApiKey } = require('../middleware/auth')
 const logger = require('../utils/logger')
-const { getEffectiveModel, parseVendorPrefixedModel } = require('../utils/modelHelper')
+const { isModelRestricted, parseVendorPrefixedModel } = require('../utils/modelHelper')
 const sessionHelper = require('../utils/sessionHelper')
 const { updateRateLimitCounters } = require('../utils/rateLimitHelper')
 const claudeRelayConfigService = require('../services/claudeRelayConfigService')
@@ -182,20 +182,13 @@ async function handleMessagesRequest(req, res) {
     }
 
     // 模型限制（黑名单）校验：统一在此处处理（去除供应商前缀）
-    if (
-      req.apiKey.enableModelRestriction &&
-      Array.isArray(req.apiKey.restrictedModels) &&
-      req.apiKey.restrictedModels.length > 0
-    ) {
-      const effectiveModel = getEffectiveModel(req.body.model || '')
-      if (req.apiKey.restrictedModels.includes(effectiveModel)) {
-        return res.status(403).json({
-          error: {
-            type: 'forbidden',
-            message: '暂无该模型访问权限'
-          }
-        })
-      }
+    if (isModelRestricted(req.apiKey, req.body.model)) {
+      return res.status(403).json({
+        error: {
+          type: 'forbidden',
+          message: '暂无该模型访问权限'
+        }
+      })
     }
 
     logger.api('📥 /v1/messages request received', {
@@ -1527,10 +1520,7 @@ router.get('/v1/models', authenticateApiKey, async (req, res) => {
       )
 
       // 可选：根据 API Key 的模型限制过滤（黑名单语义）
-      let filteredModels = models
-      if (req.apiKey.enableModelRestriction && req.apiKey.restrictedModels?.length > 0) {
-        filteredModels = models.filter((model) => !req.apiKey.restrictedModels.includes(model.id))
-      }
+      const filteredModels = models.filter((model) => !isModelRestricted(req.apiKey, model.id))
 
       return res.json({ object: 'list', data: filteredModels })
     }
@@ -1541,11 +1531,7 @@ router.get('/v1/models', authenticateApiKey, async (req, res) => {
     const models = modelService.getAllModels()
 
     // 可选：根据 API Key 的模型限制过滤
-    let filteredModels = models
-    if (req.apiKey.enableModelRestriction && req.apiKey.restrictedModels?.length > 0) {
-      // 将 restrictedModels 视为黑名单：过滤掉受限模型
-      filteredModels = models.filter((model) => !req.apiKey.restrictedModels.includes(model.id))
-    }
+    const filteredModels = models.filter((model) => !isModelRestricted(req.apiKey, model.id))
 
     res.json({
       object: 'list',

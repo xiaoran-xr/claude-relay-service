@@ -10,6 +10,7 @@ const {
 const openaiRoutes = require('./openaiRoutes')
 const { CODEX_CLI_INSTRUCTIONS } = require('./openaiRoutes')
 const apiKeyService = require('../services/apiKeyService')
+const { isModelRestricted } = require('../utils/modelHelper')
 const GeminiToOpenAIConverter = require('../services/geminiToOpenAI')
 const CodexToOpenAIConverter = require('../services/codexToOpenAI')
 
@@ -312,6 +313,17 @@ async function routeToBackend(req, res, requestedModel) {
           message: 'This API key does not have permission to access Gemini',
           type: 'permission_denied',
           code: 'permission_denied'
+        }
+      })
+    }
+
+    // This route delegates to the native handler instead of openaiGeminiRoutes.
+    if (isModelRestricted(req.apiKey, requestedModel)) {
+      return res.status(403).json({
+        error: {
+          message: `Model ${requestedModel} is not allowed for this API key`,
+          type: 'invalid_request_error',
+          code: 'model_not_allowed'
         }
       })
     }

@@ -17,7 +17,7 @@ const { getSafeMessage } = require('../utils/errorSanitizer')
 const sessionHelper = require('../utils/sessionHelper')
 const { updateRateLimitCounters } = require('../utils/rateLimitHelper')
 const pricingService = require('../services/pricingService')
-const { getEffectiveModel } = require('../utils/modelHelper')
+const { isModelRestricted } = require('../utils/modelHelper')
 const { createRequestDetailMeta } = require('../utils/requestDetailHelper')
 
 // 🔧 辅助函数：检查 API Key 权限
@@ -71,7 +71,7 @@ router.get('/v1/models', authenticateApiKey, async (req, res) => {
     }
 
     // Claude 模型列表 - 只返回 opus-4 和 sonnet-4
-    let models = [
+    const models = [
       {
         id: 'claude-opus-4-20250514',
         object: 'model',
@@ -86,14 +86,9 @@ router.get('/v1/models', authenticateApiKey, async (req, res) => {
       }
     ]
 
-    // 如果启用了模型限制，视为黑名单：过滤掉受限模型
-    if (apiKeyData.enableModelRestriction && apiKeyData.restrictedModels?.length > 0) {
-      models = models.filter((model) => !apiKeyData.restrictedModels.includes(model.id))
-    }
-
     res.json({
       object: 'list',
-      data: models
+      data: models.filter((model) => !isModelRestricted(apiKeyData, model.id))
     })
   } catch (error) {
     logger.error('❌ Failed to get OpenAI-Claude models:', error)
@@ -126,16 +121,14 @@ router.get('/v1/models/:model', authenticateApiKey, async (req, res) => {
     }
 
     // 模型限制（黑名单）：命中则直接拒绝
-    if (apiKeyData.enableModelRestriction && apiKeyData.restrictedModels?.length > 0) {
-      if (apiKeyData.restrictedModels.includes(modelId)) {
-        return res.status(404).json({
-          error: {
-            message: `Model '${modelId}' not found`,
-            type: 'invalid_request_error',
-            code: 'model_not_found'
-          }
-        })
-      }
+    if (isModelRestricted(apiKeyData, modelId)) {
+      return res.status(404).json({
+        error: {
+          message: `Model '${modelId}' not found`,
+          type: 'invalid_request_error',
+          code: 'model_not_found'
+        }
+      })
     }
 
     // 从 model_pricing.json 获取模型信息
@@ -211,17 +204,14 @@ async function handleChatCompletion(req, res, apiKeyData) {
     const claudeRequest = openaiToClaude.convertRequest(req.body)
 
     // 模型限制（黑名单）：命中受限模型则拒绝
-    if (apiKeyData.enableModelRestriction && apiKeyData.restrictedModels?.length > 0) {
-      const effectiveModel = getEffectiveModel(claudeRequest.model || '')
-      if (apiKeyData.restrictedModels.includes(effectiveModel)) {
-        return res.status(403).json({
-          error: {
-            message: `Model ${req.body.model} is not allowed for this API key`,
-            type: 'invalid_request_error',
-            code: 'model_not_allowed'
-          }
-        })
-      }
+    if (isModelRestricted(apiKeyData, claudeRequest.model)) {
+      return res.status(403).json({
+        error: {
+          message: `Model ${req.body.model} is not allowed for this API key`,
+          type: 'invalid_request_error',
+          code: 'model_not_allowed'
+        }
+      })
     }
 
     // 生成会话哈希用于sticky会话

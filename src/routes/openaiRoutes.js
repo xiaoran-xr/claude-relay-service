@@ -15,7 +15,7 @@ const ProxyHelper = require('../utils/proxyHelper')
 const { updateRateLimitCounters } = require('../utils/rateLimitHelper')
 const { IncrementalSSEParser } = require('../utils/sseParser')
 const { getSafeMessage } = require('../utils/errorSanitizer')
-const { getEffectiveModel } = require('../utils/modelHelper')
+const { isModelRestricted } = require('../utils/modelHelper')
 const { waitForOAuthAccountSlot } = require('../utils/openaiOAuthQueue')
 const {
   createRequestDetailMeta,
@@ -35,19 +35,6 @@ function createProxyAgent(proxy) {
 // 检查 API Key 是否具备 OpenAI 权限
 function checkOpenAIPermissions(apiKeyData) {
   return apiKeyService.hasPermission(apiKeyData?.permissions, 'openai')
-}
-
-// 模型限制（黑名单）：命中 restrictedModels 返回 true
-function isModelRestricted(apiKeyData, model) {
-  if (
-    !apiKeyData?.enableModelRestriction ||
-    !Array.isArray(apiKeyData.restrictedModels) ||
-    apiKeyData.restrictedModels.length === 0
-  ) {
-    return false
-  }
-  const effectiveModel = getEffectiveModel(model || '')
-  return apiKeyData.restrictedModels.includes(effectiveModel)
 }
 
 function rejectRestrictedModel(req, res, apiKeyData, model) {

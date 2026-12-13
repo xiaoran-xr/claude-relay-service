@@ -263,7 +263,9 @@
                   class="rounded-lg border border-gray-200 bg-white/60 px-3 py-2 text-sm shadow-sm dark:border-gray-600/50 dark:bg-gray-800/40"
                 >
                   <div class="mb-1 flex items-center justify-between">
-                    <span class="text-gray-600 dark:text-gray-300">模型限制（禁用列表）</span>
+                    <span class="text-gray-600 dark:text-gray-300"
+                      >模型限制关键词（忽略大小写）</span
+                    >
                     <span class="font-semibold text-gray-900 dark:text-gray-100">
                       {{ restrictedModels.length }}
                     </span>

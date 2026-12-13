@@ -2151,6 +2151,7 @@
     <BatchEditApiKeyModal
       v-if="showBatchEditModal"
       :accounts="accounts"
+      :existing-models="selectedModelKeywords"
       :selected-keys="selectedApiKeys"
       @close="showBatchEditModal = false"
       @success="handleBatchEditSuccess"
@@ -2223,6 +2224,12 @@ const isLdapEnabled = computed(() => authStore.oemSettings?.ldapEnabled || false
 
 // 多选相关状态
 const selectedApiKeys = ref([])
+const selectedModelKeywords = computed(() => {
+  const ids = new Set(selectedApiKeys.value)
+  return apiKeys.value
+    .filter((key) => ids.has(key.id) && Array.isArray(key.restrictedModels))
+    .flatMap((key) => key.restrictedModels)
+})
 const selectAllChecked = ref(false)
 const isIndeterminate = ref(false)
 const showCheckboxes = ref(false)

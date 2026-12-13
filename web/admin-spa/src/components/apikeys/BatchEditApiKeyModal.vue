@@ -41,6 +41,83 @@
             </div>
           </div>
 
+          <fieldset class="min-w-0 space-y-3">
+            <legend class="text-sm font-semibold text-gray-700 dark:text-gray-300">模型限制</legend>
+            <div class="flex flex-wrap gap-2">
+              <label
+                v-for="option in modelOptions"
+                :key="option.value"
+                class="cursor-pointer rounded-lg border px-3 py-2 text-sm transition-colors focus-within:ring-2 focus-within:ring-blue-400"
+                :class="
+                  modelOperation === option.value
+                    ? 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                    : 'border-gray-200 text-gray-600 hover:border-blue-300 dark:border-gray-600 dark:text-gray-300'
+                "
+              >
+                <input
+                  v-model="modelOperation"
+                  class="sr-only"
+                  name="modelOperation"
+                  type="radio"
+                  :value="option.value"
+                  @change="modelInput = ''"
+                />
+                {{ option.label }}
+              </label>
+            </div>
+            <div v-if="modelOperation !== 'none'" class="space-y-2">
+              <p class="text-sm text-gray-600 dark:text-gray-300">
+                {{
+                  modelOperation === 'add'
+                    ? '保留原有关键词，并为选中的 Key 启用限制。模型名包含任一关键词即禁止使用，不区分大小写。'
+                    : '按完整关键词移除，不区分大小写。移除最后一条时自动关闭该 Key 的模型限制。'
+                }}
+              </p>
+              <div
+                v-if="modelOperation === 'remove' && availableModelKeywords.length"
+                class="flex max-h-28 flex-wrap gap-2 overflow-y-auto"
+              >
+                <button
+                  v-for="word in availableModelKeywords"
+                  :key="word"
+                  class="max-w-full break-all rounded-lg bg-gray-100 px-3 py-1.5 text-sm text-gray-700 hover:bg-blue-100 dark:bg-gray-700 dark:text-gray-200"
+                  type="button"
+                  @click="modelInput = [...modelKeywords, word].join(', ')"
+                >
+                  <i class="fas fa-plus mr-1 text-xs" />{{ word }}
+                </button>
+              </div>
+              <label
+                class="block text-sm font-medium text-gray-700 dark:text-gray-200"
+                for="model-keywords"
+              >
+                {{ modelOperation === 'add' ? '要追加的关键词' : '要移除的关键词' }}
+                <span
+                  v-if="modelKeywords.length"
+                  class="ml-1 text-xs text-blue-600 dark:text-blue-300"
+                >
+                  {{ modelKeywords.length }} 条
+                </span>
+              </label>
+              <textarea
+                id="model-keywords"
+                v-model="modelInput"
+                autocapitalize="off"
+                class="form-input w-full resize-y"
+                placeholder="例如 astra, gpt-image"
+                required
+                rows="2"
+                spellcheck="false"
+              />
+              <p class="text-xs text-gray-500 dark:text-gray-400">
+                用逗号、分号或换行分隔，自动去重。
+                <span v-if="modelOperation === 'add'"
+                  >例如 astra 可限制 gpt-6.3-astra 和 gpt-6-astra。</span
+                >
+              </p>
+            </div>
+          </fieldset>
+
           <!-- 标签编辑 -->
           <div>
             <label
@@ -503,11 +580,16 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { showToast } from '@/utils/tools'
+import { parseModelKeywords, uniqueModelKeywords } from '@/utils/modelKeywords'
 import { useApiKeysStore } from '@/stores/apiKeys'
 import * as httpApis from '@/utils/http_apis'
 import AccountSelector from '@/components/common/AccountSelector.vue'
 
 const props = defineProps({
+  existingModels: {
+    type: Array,
+    default: () => []
+  },
   selectedKeys: {
     type: Array,
     required: true
@@ -554,6 +636,18 @@ const availableTags = ref([])
 const tagOperation = ref('none') // 'replace', 'add', 'remove', 'none'
 
 const selectedCount = computed(() => props.selectedKeys.length)
+const modelOptions = [
+  { value: 'none', label: '不修改' },
+  { value: 'add', label: '追加限制' },
+  { value: 'remove', label: '移除限制' }
+]
+const modelOperation = ref('none')
+const modelInput = ref('')
+const modelKeywords = computed(() => parseModelKeywords(modelInput.value))
+const availableModelKeywords = computed(() => {
+  const picked = new Set(modelKeywords.value.map((word) => word.toLowerCase()))
+  return uniqueModelKeywords(props.existingModels).filter((word) => !picked.has(word.toLowerCase()))
+})
 
 // 计算未选择的标签
 const unselectedTags = computed(() => {
@@ -787,6 +881,15 @@ const batchUpdateApiKeys = async () => {
   try {
     // 准备提交的数据
     const updates = {}
+    if (modelOperation.value !== 'none') {
+      if (!modelKeywords.value.length) {
+        showToast('请至少输入一个模型关键词', 'warning')
+        document.getElementById('model-keywords')?.focus()
+        return
+      }
+      updates.modelOperation = modelOperation.value
+      updates.restrictedModels = modelKeywords.value
+    }
 
     // 只有非空值才添加到更新对象中
     if (form.rateLimitCost !== '' && form.rateLimitCost !== null) {
@@ -902,7 +1005,7 @@ const batchUpdateApiKeys = async () => {
         showToast(`成功批量编辑 ${successCount} 个 API Keys`, 'success')
 
         if (failedCount > 0) {
-          const errorMessages = errors.map((e) => `${e.keyId}: ${e.error}`).join('\n')
+          const errorMessages = errors.join('\n')
           showToast(`${failedCount} 个编辑失败:\n${errorMessages}`, 'warning')
         }
       } else {

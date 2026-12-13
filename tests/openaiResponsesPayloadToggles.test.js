@@ -114,7 +114,8 @@ const openaiResponsesAccountService = require('../src/services/account/openaiRes
 const openaiResponsesRelayService = require('../src/services/relay/openaiResponsesRelayService')
 const openaiRoutes = require('../src/routes/openaiRoutes')
 const { waitForOAuthAccountSlot } = require('../src/utils/openaiOAuthQueue')
-const handleImages = mockRouter.post.mock.calls.find(([path]) => path === '/images/generations')[2]
+const postHandlers = new Map(mockRouter.post.mock.calls.map(([path, , handler]) => [path, handler]))
+const handleImages = postHandlers.get('/images/generations')
 
 function createHash(value) {
   return crypto.createHash('sha256').update(value).digest('hex')
@@ -174,6 +175,31 @@ function createRes() {
   })
   return res
 }
+
+describe('API key model keywords', () => {
+  test.each([
+    ['/responses', 'gpt-6.3-astra', 'Astra'],
+    ['/v1/responses', 'GPT-6-ASTRA', 'astra'],
+    ['/responses/compact', 'gpt-6-AsTra-plus', ' ASTRA '],
+    ['/v1/responses/compact', 'gpt-6-astra', 'gpt-6-ASTRA'],
+    ['/images/generations', 'gpt-image-Astra', 'astra'],
+    ['/v1/images/generations', undefined, 'IMAGE']
+  ])('rejects %s %s before scheduling or waiting', async (path, model, keyword) => {
+    jest.clearAllMocks()
+    const req = createReq({
+      path,
+      body: { model, prompt: 'test' },
+      apiKeyOverrides: { enableModelRestriction: true, restrictedModels: ['', 'other', keyword] }
+    })
+    const res = createRes()
+    const handler = postHandlers.get(path)
+    await handler(req, res)
+    expect(res.statusCode).toBe(403)
+    expect(res.payload.error.code).toBe('model_not_allowed')
+    expect(unifiedOpenAIScheduler.selectAccountForApiKey).not.toHaveBeenCalled()
+    expect(waitForOAuthAccountSlot).not.toHaveBeenCalled()
+  })
+})
 
 describe('OpenAI OAuth account concurrency at the relay', () => {
   beforeEach(() => {

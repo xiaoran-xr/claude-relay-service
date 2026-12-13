@@ -7,6 +7,7 @@ const unifiedGeminiScheduler = require('../services/scheduler/unifiedGeminiSched
 const { getAvailableModels } = require('../services/relay/geminiRelayService')
 const crypto = require('crypto')
 const apiKeyService = require('../services/apiKeyService')
+const { isModelRestricted } = require('../utils/modelHelper')
 const { createRequestDetailMeta } = require('../utils/requestDetailHelper')
 
 // 生成会话哈希
@@ -261,16 +262,14 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
     }
 
     // 检查模型限制
-    if (apiKeyData.enableModelRestriction && apiKeyData.restrictedModels.length > 0) {
-      if (!apiKeyData.restrictedModels.includes(model)) {
-        return res.status(403).json({
-          error: {
-            message: `Model ${model} is not allowed for this API key`,
-            type: 'invalid_request_error',
-            code: 'model_not_allowed'
-          }
-        })
-      }
+    if (isModelRestricted(apiKeyData, model)) {
+      return res.status(403).json({
+        error: {
+          message: `Model ${model} is not allowed for this API key`,
+          type: 'invalid_request_error',
+          code: 'model_not_allowed'
+        }
+      })
     }
 
     // 转换消息格式
@@ -785,14 +784,9 @@ async function handleGetModels(req, res) {
       ]
     }
 
-    // 如果启用了模型限制，过滤模型列表
-    if (apiKeyData.enableModelRestriction && apiKeyData.restrictedModels.length > 0) {
-      models = models.filter((model) => apiKeyData.restrictedModels.includes(model.id))
-    }
-
     res.json({
       object: 'list',
-      data: models
+      data: models.filter((model) => !isModelRestricted(apiKeyData, model.id))
     })
   } catch (error) {
     logger.error('Failed to get OpenAI-Gemini models:', error)
@@ -830,16 +824,14 @@ router.get('/v1/models/:model', authenticateApiKey, async (req, res) => {
     }
 
     // 检查模型限制
-    if (apiKeyData.enableModelRestriction && apiKeyData.restrictedModels.length > 0) {
-      if (!apiKeyData.restrictedModels.includes(modelId)) {
-        return res.status(404).json({
-          error: {
-            message: `Model '${modelId}' not found`,
-            type: 'invalid_request_error',
-            code: 'model_not_found'
-          }
-        })
-      }
+    if (isModelRestricted(apiKeyData, modelId)) {
+      return res.status(404).json({
+        error: {
+          message: `Model '${modelId}' not found`,
+          type: 'invalid_request_error',
+          code: 'model_not_found'
+        }
+      })
     }
 
     // 返回模型信息

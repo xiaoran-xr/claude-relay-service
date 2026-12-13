@@ -69,6 +69,23 @@ function getEffectiveModel(modelStr) {
   return baseModel
 }
 
+// Match literal substrings of the model name, excluding routing prefixes and empty rules.
+function isModelRestricted(apiKey, model) {
+  if (
+    (apiKey?.enableModelRestriction !== true && apiKey?.enableModelRestriction !== 'true') ||
+    !Array.isArray(apiKey.restrictedModels) ||
+    !apiKey.restrictedModels.length ||
+    typeof model !== 'string'
+  ) {
+    return false
+  }
+  const name = getEffectiveModel(model).toLowerCase()
+  return apiKey.restrictedModels.some((rule) => {
+    const keyword = typeof rule === 'string' ? rule.trim().toLowerCase() : ''
+    return keyword.length > 0 && name.includes(keyword)
+  })
+}
+
 /**
  * Get the vendor type from a model string
  * @param {string} modelStr - Model string to parse
@@ -262,6 +279,7 @@ module.exports = {
   parseVendorPrefixedModel,
   hasVendorPrefix,
   getEffectiveModel,
+  isModelRestricted,
   getVendorType,
   isOpus45OrNewer,
   isClaudeFamilyModel,

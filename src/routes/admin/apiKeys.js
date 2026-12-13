@@ -1878,6 +1878,37 @@ router.post('/api-keys/batch', authenticateAdmin, async (req, res) => {
   }
 })
 
+// Keep each key's own rules. Only whole keywords are removed, never partial matches.
+function editRestrictedModels(currentKey, operation, keywords) {
+  const stored = currentKey.restrictedModels || []
+  const existing = typeof stored === 'string' ? JSON.parse(stored) : stored
+  if (!Array.isArray(existing) || existing.some((rule) => typeof rule !== 'string')) {
+    throw new Error('Invalid stored model restrictions')
+  }
+  const rules = new Map()
+  for (const item of existing) {
+    const rule = item.trim()
+    if (rule && !rules.has(rule.toLowerCase())) {
+      rules.set(rule.toLowerCase(), rule)
+    }
+  }
+  for (const rule of keywords) {
+    const key = rule.toLowerCase()
+    if (operation === 'remove') {
+      rules.delete(key)
+    } else if (!rules.has(key)) {
+      rules.set(key, rule)
+    }
+  }
+  const changes = { restrictedModels: [...rules.values()] }
+  if (operation === 'add') {
+    changes.enableModelRestriction = true
+  } else if (!rules.size) {
+    changes.enableModelRestriction = false
+  }
+  return changes
+}
+
 // 批量编辑API Keys
 router.put('/api-keys/batch', authenticateAdmin, async (req, res) => {
   try {
@@ -1895,6 +1926,22 @@ router.put('/api-keys/batch', authenticateAdmin, async (req, res) => {
         error: 'Invalid input',
         message: 'updates must be an object'
       })
+    }
+
+    const { modelOperation, restrictedModels } = updates
+    let modelKeywords
+    if (modelOperation !== undefined || restrictedModels !== undefined) {
+      if (
+        !['add', 'remove'].includes(modelOperation) ||
+        !Array.isArray(restrictedModels) ||
+        restrictedModels.some((rule) => typeof rule !== 'string')
+      ) {
+        return res.status(400).json({ error: 'Invalid model restriction operation or keywords' })
+      }
+      modelKeywords = restrictedModels.map((rule) => rule.trim()).filter(Boolean)
+      if (!modelKeywords.length) {
+        return res.status(400).json({ error: 'At least one model keyword is required' })
+      }
     }
 
     // 验证服务权限字段（支持数组格式）
@@ -2018,6 +2065,13 @@ router.put('/api-keys/batch', authenticateAdmin, async (req, res) => {
         }
         if (updates.grokAccountId !== undefined) {
           finalUpdates.grokAccountId = updates.grokAccountId || ''
+        }
+
+        if (modelKeywords) {
+          Object.assign(
+            finalUpdates,
+            editRestrictedModels(currentKey, modelOperation, modelKeywords)
+          )
         }
 
         // 处理标签操作

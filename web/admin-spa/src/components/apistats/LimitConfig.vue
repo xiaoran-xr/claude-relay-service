@@ -254,7 +254,7 @@
             <span class="text-sm font-medium text-gray-900 md:text-base">
               <span v-if="hasModelRestrictions" class="text-orange-600">
                 <i class="fas fa-exclamation-triangle mr-1 text-xs md:text-sm" />
-                限制 {{ statsData.restrictions.restrictedModels.length }} 个模型
+                {{ statsData.restrictions.restrictedModels.length }} 条限制关键词
               </span>
               <span v-else class="text-green-600">
                 <i class="fas fa-check-circle mr-1 text-xs md:text-sm" />
@@ -310,7 +310,7 @@
           class="mb-2 flex items-center text-sm font-bold text-amber-800 dark:text-amber-300 md:mb-3 md:text-base"
         >
           <i class="fas fa-robot mr-1 text-xs md:mr-2 md:text-sm" />
-          受限模型列表
+          模型限制关键词
         </h4>
         <div class="max-h-64 space-y-1 overflow-y-auto pr-1 md:max-h-80 md:space-y-2">
           <div
@@ -324,7 +324,7 @@
         </div>
         <p class="mt-2 text-xs text-amber-700 dark:text-amber-400 md:mt-3">
           <i class="fas fa-info-circle mr-1" />
-          此 API Key 不能访问以上列出的模型
+          模型名包含任一关键词即禁止使用，不区分大小写
         </p>
       </div>
     </div>
