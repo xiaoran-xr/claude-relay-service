@@ -15,6 +15,7 @@ const ProxyHelper = require('../utils/proxyHelper')
 const { updateRateLimitCounters } = require('../utils/rateLimitHelper')
 const { IncrementalSSEParser } = require('../utils/sseParser')
 const { getSafeMessage } = require('../utils/errorSanitizer')
+const { getEffectiveModel } = require('../utils/modelHelper')
 const { waitForOAuthAccountSlot } = require('../utils/openaiOAuthQueue')
 const {
   createRequestDetailMeta,
@@ -34,6 +35,32 @@ function createProxyAgent(proxy) {
 // 检查 API Key 是否具备 OpenAI 权限
 function checkOpenAIPermissions(apiKeyData) {
   return apiKeyService.hasPermission(apiKeyData?.permissions, 'openai')
+}
+
+// 模型限制（黑名单）：命中 restrictedModels 返回 true
+function isModelRestricted(apiKeyData, model) {
+  if (
+    !apiKeyData?.enableModelRestriction ||
+    !Array.isArray(apiKeyData.restrictedModels) ||
+    apiKeyData.restrictedModels.length === 0
+  ) {
+    return false
+  }
+  const effectiveModel = getEffectiveModel(model || '')
+  return apiKeyData.restrictedModels.includes(effectiveModel)
+}
+
+function rejectRestrictedModel(req, res, apiKeyData, model) {
+  logger.security(
+    `🚫 API Key ${apiKeyData.id || 'unknown'} 模型限制命中 ${model}，拒绝访问 ${req.originalUrl}`
+  )
+  return res.status(403).json({
+    error: {
+      message: `Model ${model} is not allowed for this API key`,
+      type: 'permission_denied',
+      code: 'model_not_allowed'
+    }
+  })
 }
 
 function normalizeHeaders(headers = {}) {
@@ -360,6 +387,11 @@ const handleResponses = async (req, res) => {
           code: 'permission_denied'
         }
       })
+    }
+
+    // 模型限制（黑名单）校验：使用客户端原始模型名，在调度选账户之前拦截
+    if (isModelRestricted(apiKeyData, req.body?.model)) {
+      return rejectRestrictedModel(req, res, apiKeyData, req.body?.model)
     }
 
     // 判断是否为 Codex CLI 的请求（基于 User-Agent）
@@ -1054,6 +1086,9 @@ async function handleImages(req, res) {
           type: 'invalid_request_error'
         }
       })
+    }
+    if (isModelRestricted(apiKeyData, imageModel)) {
+      return rejectRestrictedModel(req, res, apiKeyData, imageModel)
     }
     // OpenAI Images API 约定：n 为 1-10 的整数
     if (body.n !== undefined && (!Number.isInteger(body.n) || body.n < 1 || body.n > 10)) {
